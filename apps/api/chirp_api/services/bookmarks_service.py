@@ -1,10 +1,10 @@
 """Bookmarks service for Chirp API."""
 
-from sqlalchemy import and_, desc, func, select
+from sqlalchemy import and_, desc, select
 from sqlalchemy.orm import Session
 
-from chirp_api.db.models import Bookmark, Comment, Like, Post, User
-from chirp_api.services.utils import generate_id
+from chirp_api.db.models import Bookmark, Post, User
+from chirp_api.services.utils import generate_id, get_post_counts_batch
 
 
 def toggle_bookmark(session: Session, post_id: str, user_id: str) -> dict:
@@ -83,43 +83,29 @@ def get_bookmarked_posts(
     if len(bookmarked_posts) == 0:
         return []
 
+    post_ids = [post_id for post_id, _ in bookmarked_posts]
+
+    # Batch-fetch all post data and counts in 3 queries total (instead of 4+ per post)
+    results = session.execute(
+        select(Post, User)
+        .outerjoin(User, Post.author_id == User.id)
+        .where(Post.id.in_(post_ids))
+    ).all()
+
+    # Build a mapping of post_id -> (post, author)
+    post_data = {post.id: (post, author) for post, author in results}
+
+    # Batch-fetch all counts
+    all_counts = get_post_counts_batch(session, post_ids, requester_id)
+
+    # Build response list, maintaining order from bookmarks
     posts_with_details = []
-    for bookmark_post_id, bookmark_created_at in bookmarked_posts:
-        # Query 1: full post with author
-        result = session.execute(
-            select(Post, User)
-            .outerjoin(User, Post.author_id == User.id)
-            .where(Post.id == bookmark_post_id)
-        ).first()
+    for bookmark_post_id, _ in bookmarked_posts:
+        if bookmark_post_id not in post_data:
+            continue  # Skip deleted posts
 
-        if not result:
-            continue
-
-        post, author = result
-
-        # Query 2: like count
-        like_count = (
-            session.execute(
-                select(func.count()).select_from(Like).where(Like.post_id == post.id)
-            ).scalar()
-            or 0
-        )
-
-        # Query 3: comment count
-        comment_count = (
-            session.execute(
-                select(func.count()).select_from(Comment).where(Comment.post_id == post.id)
-            ).scalar()
-            or 0
-        )
-
-        # Query 4: check if requester liked this post
-        is_liked = False
-        if requester_id:
-            like_status = session.execute(
-                select(Like).where(and_(Like.post_id == post.id, Like.user_id == requester_id))
-            ).scalar_one_or_none()
-            is_liked = like_status is not None
+        post, author = post_data[bookmark_post_id]
+        counts = all_counts[bookmark_post_id]
 
         posts_with_details.append(
             {
@@ -133,9 +119,7 @@ def get_bookmarked_posts(
                     "display_name": author.display_name if author else None,
                     "avatar_url": author.avatar_url if author else None,
                 },
-                "like_count": like_count,
-                "comment_count": comment_count,
-                "is_liked": is_liked,
+                **counts,
             }
         )
 

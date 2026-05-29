@@ -16,6 +16,7 @@ import string
 import time
 
 import bcrypt
+from sqlalchemy import select
 
 # Bcrypt cost factor. 12 is the OWASP recommendation for interactive logins.
 _BCRYPT_ROUNDS = 12
@@ -79,6 +80,65 @@ def needs_rehash(hashed: str) -> bool:
     """Return True if the stored hash should be upgraded to the current scheme."""
     assert isinstance(hashed, str), "Hash must be a string"
     return _is_legacy_hash(hashed)
+
+
+def get_post_counts_batch(
+    session,
+    post_ids: list[str],
+    user_id: str | None = None,
+) -> dict[str, dict]:
+    """Batch-fetch like count, comment count, and user like status for multiple posts.
+
+    Returns dict mapping post_id -> {like_count, comment_count, is_liked}.
+
+    This avoids the N+1 problem by fetching all counts in exactly 2–3 queries:
+    - 1 query for all like counts (grouped by post_id)
+    - 1 query for all comment counts (grouped by post_id)
+    - 1 query for current user's likes (if user_id provided)
+
+    Instead of 3 queries per post.
+    """
+    from sqlalchemy import and_, func
+    from chirp_api.db.models import Comment, Like
+
+    if not post_ids:
+        return {}
+
+    # Query 1: All like counts for the given posts
+    like_counts_result = session.execute(
+        select(Like.post_id, func.count().label("count"))
+        .where(Like.post_id.in_(post_ids))
+        .group_by(Like.post_id)
+    ).all()
+    like_counts = {row[0]: row[1] for row in like_counts_result}
+
+    # Query 2: All comment counts for the given posts
+    comment_counts_result = session.execute(
+        select(Comment.post_id, func.count().label("count"))
+        .where(Comment.post_id.in_(post_ids))
+        .group_by(Comment.post_id)
+    ).all()
+    comment_counts = {row[0]: row[1] for row in comment_counts_result}
+
+    # Query 3: User's likes (only if user_id is provided)
+    user_liked_posts = set()
+    if user_id:
+        liked_result = session.execute(
+            select(Like.post_id)
+            .where(and_(Like.user_id == user_id, Like.post_id.in_(post_ids)))
+        ).all()
+        user_liked_posts = {row[0] for row in liked_result}
+
+    # Build result dict: each post gets its counts, defaulting to 0 if not present
+    result = {}
+    for post_id in post_ids:
+        result[post_id] = {
+            "like_count": like_counts.get(post_id, 0),
+            "comment_count": comment_counts.get(post_id, 0),
+            "is_liked": post_id in user_liked_posts,
+        }
+
+    return result
 
 
 def to_proto_timestamp(dt):

@@ -1,39 +1,10 @@
 """Feed service for Chirp API."""
 
-from sqlalchemy import and_, desc, func, select
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from chirp_api.db.models import Comment, Follow, Like, Post, User
-
-
-def _get_post_counts(session: Session, post_id: str, user_id: str | None = None) -> dict:
-    """Get like count, comment count, and user like status for a single post."""
-    like_count = (
-        session.execute(
-            select(func.count()).select_from(Like).where(Like.post_id == post_id)
-        ).scalar()
-        or 0
-    )
-
-    comment_count = (
-        session.execute(
-            select(func.count()).select_from(Comment).where(Comment.post_id == post_id)
-        ).scalar()
-        or 0
-    )
-
-    is_liked = False
-    if user_id:
-        like_status = session.execute(
-            select(Like).where(and_(Like.post_id == post_id, Like.user_id == user_id))
-        ).scalar_one_or_none()
-        is_liked = like_status is not None
-
-    return {
-        "like_count": like_count,
-        "comment_count": comment_count,
-        "is_liked": is_liked,
-    }
+from chirp_api.db.models import Follow, Post, User
+from chirp_api.services.utils import get_post_counts_batch
 
 
 def get_home_feed(
@@ -74,10 +45,14 @@ def get_home_feed(
         .offset(offset)
     ).all()
 
-    # Loop over each post to get counts
+    # Batch-fetch counts for all posts in one query (instead of 3 per post)
+    post_ids = [post.id for post, _ in results]
+    all_counts = get_post_counts_batch(session, post_ids, user_id)
+
+    # Build response list
     posts_with_counts = []
     for post, author in results:
-        counts = _get_post_counts(session, post.id, user_id)
+        counts = all_counts[post.id]
         posts_with_counts.append(
             {
                 "id": post.id,
@@ -118,10 +93,14 @@ def get_explore_feed(
         .offset(offset)
     ).all()
 
-    # Loop over each post to get counts
+    # Batch-fetch counts for all posts in one query (instead of 3 per post)
+    post_ids = [post.id for post, _ in results]
+    all_counts = get_post_counts_batch(session, post_ids, user_id)
+
+    # Build response list
     posts_with_counts = []
     for post, author in results:
-        counts = _get_post_counts(session, post.id, user_id)
+        counts = all_counts[post.id]
         posts_with_counts.append(
             {
                 "id": post.id,
