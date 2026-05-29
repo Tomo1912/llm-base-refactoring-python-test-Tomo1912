@@ -8,7 +8,12 @@ from sqlalchemy.orm import Session
 
 from chirp_api.db.models import User
 from chirp_api.middleware.auth import create_session_token
-from chirp_api.services.utils import generate_id, hash_password, verify_password
+from chirp_api.services.utils import (
+    generate_id,
+    hash_password,
+    needs_rehash,
+    verify_password,
+)
 
 
 def register_user(
@@ -84,6 +89,12 @@ def login_user(session: Session, email: str, password: str) -> dict:
     # Verify password
     if not verify_password(password, user.password_hash):
         raise Exception("Invalid email or password")
+
+    # Opportunistically upgrade legacy password hashes to the current scheme
+    # using the plaintext that the user just successfully presented.
+    if needs_rehash(user.password_hash):
+        user.password_hash = hash_password(password)
+        session.commit()
 
     # Create session token
     session_token = create_session_token(user.id, user.username, user.role)
