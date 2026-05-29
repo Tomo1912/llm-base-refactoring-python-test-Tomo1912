@@ -20,10 +20,13 @@ export const registerUser = createServerFn({ method: "POST" })
 			throw new Error(response.error || "Registration failed");
 		}
 
-		// Store session in cookie
+		// Store session in cookie — including the API-issued token. We never
+		// mint our own token because the API verifies signatures with its own
+		// secret.
 		await setSessionData({
 			userId: response.userId,
 			username: data.username,
+			sessionToken: response.sessionToken,
 		});
 
 		return { success: true, userId: response.userId };
@@ -52,10 +55,11 @@ export const loginUser = createServerFn({ method: "POST" })
 			throw new Error("Failed to validate session");
 		}
 
-		// Store session in cookie
+		// Store the API-issued token so subsequent gRPC calls can forward it.
 		await setSessionData({
 			userId: response.userId,
 			username: validateResponse.username,
+			sessionToken: response.sessionToken,
 		});
 
 		return { success: true, userId: response.userId };

@@ -3,6 +3,9 @@ import { useSession } from "@tanstack/react-start/server";
 export interface SessionData {
 	userId: string;
 	username: string;
+	// The session token issued by the API at login. The client never mints its
+	// own token; it only stores and forwards what the API gave it.
+	sessionToken: string;
 }
 
 // Session secret - in production, use environment variable
@@ -24,7 +27,7 @@ export function getAppSession() {
 
 export async function getSessionData(): Promise<SessionData | null> {
 	const session = await getAppSession();
-	if (!session.data.userId) {
+	if (!session.data.userId || !session.data.sessionToken) {
 		return null;
 	}
 	return session.data as SessionData;

@@ -1,12 +1,18 @@
 """JWT authentication middleware for Chirp API.
 
 Uses PyJWT with HS256 signing.
+
+Authorization (role checks) deliberately re-reads the user's role from the
+database on every call rather than trusting the JWT's `role` claim, because
+the token may have been minted by a caller we don't fully trust. Identity
+(user_id) is taken from the JWT signature, but role is the database's truth.
 """
 
 import os
 import time
 
 import jwt
+from sqlalchemy import select
 
 JWT_SECRET = os.environ.get("GRPC_JWT_SECRET", "chirp-grpc-jwt-secret-key-at-least-32-chars")
 
@@ -74,15 +80,37 @@ def require_auth(token: str | None) -> dict:
     return validate_session_token(token)
 
 
+def _lookup_role(user_id: str) -> str | None:
+    """Fetch the authoritative role for a user from the database.
+
+    Imported lazily to avoid a circular import between middleware and db.
+    Returns None if the user does not exist.
+    """
+    from chirp_api.db import SessionLocal
+    from chirp_api.db.models import User
+
+    with SessionLocal() as session:
+        return session.execute(select(User.role).where(User.id == user_id)).scalar_one_or_none()
+
+
 def require_admin(context: dict) -> None:
-    """Require admin or moderator role. Raises Exception if not authorized."""
+    """Require admin or moderator role. Raises Exception if not authorized.
+
+    The role is read from the database rather than the JWT claim so that a
+    caller cannot escalate privileges by minting a token with role="admin".
+    """
     assert isinstance(context, dict), "Context must be a dict"
-    if context.get("role") not in ("admin", "moderator"):
+    role = _lookup_role(context.get("user_id", ""))
+    if role not in ("admin", "moderator"):
         raise Exception("Admin access required")
 
 
 def require_super_admin(context: dict) -> None:
-    """Require admin role specifically. Raises Exception if not authorized."""
+    """Require admin role specifically. Raises Exception if not authorized.
+
+    Like require_admin, role is read from the database, not the JWT claim.
+    """
     assert isinstance(context, dict), "Context must be a dict"
-    if context.get("role") != "admin":
+    role = _lookup_role(context.get("user_id", ""))
+    if role != "admin":
         raise Exception("Super admin access required")

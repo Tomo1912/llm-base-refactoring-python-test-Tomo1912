@@ -4,6 +4,9 @@ export interface AdminSessionData {
 	userId: string;
 	username: string;
 	role: "admin" | "moderator";
+	// The session token issued by the API at login. The client never mints its
+	// own token; it only stores and forwards what the API gave it.
+	sessionToken: string;
 }
 
 // Session secret - in production, use environment variable
@@ -26,7 +29,7 @@ export function getAdminSession() {
 
 export async function getAdminSessionData(): Promise<AdminSessionData | null> {
 	const session = await getAdminSession();
-	if (!session.data.userId || !session.data.role) {
+	if (!session.data.userId || !session.data.role || !session.data.sessionToken) {
 		return null;
 	}
 	// Verify role is admin or moderator
