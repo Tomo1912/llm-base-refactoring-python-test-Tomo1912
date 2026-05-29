@@ -38,6 +38,17 @@ jobs:
         with:
           version: "9.15.0"
 
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Python dependencies
+        run: |
+          cd apps/api
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install uv
+          .venv/bin/uv sync --all-extras
+
       - name: Run moon ci
         run: |
           npm install -g moon@2.2.6

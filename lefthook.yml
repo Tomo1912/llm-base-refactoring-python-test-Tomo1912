@@ -1,32 +1,25 @@
-#!/usr/bin/env sh
-
 # Lefthook pre-commit hooks configuration
 # Fast validation of staged changes: linting and typecheck only.
 # Full tests run in CI.
 
 pre-commit:
-  parallel: false
+  parallel: true
   commands:
     python-lint:
       glob: "apps/api/**/*.py"
       run: |
-        changed_files=$(git diff --cached --name-only --diff-filter=ACM | grep '\.py$' | tr '\n' ' ')
-        if [ -n "$changed_files" ]; then
-          cd apps/api && source .venv/bin/activate && python -m ruff check $changed_files
-        fi
+        cd apps/api && source .venv/bin/activate && ruff check {staged_files}
       stage_fixed: true
 
     typescript-lint:
       glob: "apps/**/{src,tests}/**/*.{ts,tsx}"
-      run: |
-        changed_files=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(ts|tsx)$' | tr '\n' ' ')
-        if [ -n "$changed_files" ]; then
-          pnpm biome check --changed --since=main $changed_files || true
-        fi
+      run: pnpm biome check {staged_files}
       stage_fixed: true
 
-    typescript-typecheck:
-      glob: "apps/**/{src,tests}/**/*.{ts,tsx}"
-      run: pnpm --filter ./apps/client-user typecheck 2>&1 | grep -v "^$" || true
-      skip_output: "empty"
-      skip_on_unmodified: true
+    typescript-typecheck-user:
+      glob: "apps/client-user/**/*.{ts,tsx}"
+      run: pnpm --filter ./apps/client-user typecheck
+
+    typescript-typecheck-admin:
+      glob: "apps/client-admin/**/*.{ts,tsx}"
+      run: pnpm --filter ./apps/client-admin typecheck

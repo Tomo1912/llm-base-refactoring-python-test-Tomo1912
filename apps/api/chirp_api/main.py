@@ -29,6 +29,7 @@ from chirp_api.generated import (
     search_pb2_grpc,
     users_pb2_grpc,
 )
+from chirp_api.middleware.interceptor import TracingInterceptor, configure_logging
 from chirp_api.handlers.admin_handler import AdminServiceServicer
 from chirp_api.handlers.auth_handler import AuthServiceServicer
 from chirp_api.handlers.bookmarks_handler import BookmarksServiceServicer
@@ -115,10 +116,14 @@ def start_health_server(port):
 async def serve():
     """Start the gRPC server and HTTP health check, then wait for shutdown."""
 
-    # Initialize the gRPC async server with bounded thread pool
+    # Configure structured JSON logging before accepting any RPCs
+    configure_logging()
+
+    # Initialize the gRPC async server with bounded thread pool and tracing interceptor
     grpc_aio.init_grpc_aio()
     server = grpc_aio.server(
         futures.ThreadPoolExecutor(max_workers=GRPC_THREAD_POOL_SIZE),
+        interceptors=[TracingInterceptor()],
     )
 
     # Register all 11 service handlers
