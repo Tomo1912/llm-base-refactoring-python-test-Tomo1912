@@ -2,12 +2,20 @@
 
 Demonstrates the trust establishment fix: even if a token is created with
 role="admin", the server ignores that claim and reads the real role from DB.
+
+Also tests that account bans are enforced against existing tokens.
 """
 
 import pytest
 import jwt
+import time
 
-from chirp_api.middleware.auth import create_session_token, require_admin, require_super_admin
+from chirp_api.middleware.auth import (
+    create_session_token,
+    require_admin,
+    require_super_admin,
+    validate_session_token,
+)
 from tests.helpers import create_test_user
 
 
@@ -81,3 +89,31 @@ class TestRoleAuthorityFromDatabase:
         # Should raise
         with pytest.raises(Exception, match="Super admin access required"):
             require_super_admin(auth_context)
+
+
+class TestBanEnforcement:
+    """Verify that bans are enforced against existing valid tokens.
+
+    A token minted before a ban is issued should stop working immediately,
+    even if it hasn't expired yet. This prevents a 7-day window where a
+    bannaned user can still perform actions with their pre-ban token.
+    """
+
+    def test_banned_user_cannot_validate_token(self, session):
+        """Token of a bannined user fails validation even if JWT is valid."""
+        # Create and login a user
+        user = create_test_user(session, {"email": "good@example.com"})
+        token = create_session_token(user.id, user.username, user.role)
+
+        # Verify token works before ban
+        auth = validate_session_token(token)
+        assert auth["user_id"] == user.id
+
+        # Now ban the user
+        user.banned_at = int(time.time())
+        user.banned_reason = "Spam"
+        session.commit()
+
+        # Token should now fail validation (not expired, but user is banned)
+        with pytest.raises(Exception, match="Invalid or expired session token"):
+            validate_session_token(token)

@@ -19,6 +19,21 @@ JWT_SECRET = os.environ.get("GRPC_JWT_SECRET", "chirp-grpc-jwt-secret-key-at-lea
 TOKEN_EXPIRY_SECONDS = 7 * 24 * 60 * 60  # 7 days
 
 
+def _is_user_banned(user_id: str) -> bool:
+    """Check if a user is banned by reading from the database.
+
+    Imported lazily to avoid circular import between middleware and db.
+    Returns True if banned, False if not banned or user does not exist.
+    """
+    from chirp_api.db import SessionLocal
+    from chirp_api.db.models import User
+
+    with SessionLocal() as session:
+        return session.execute(
+            select(User.banned_at).where(User.id == user_id)
+        ).scalar_one_or_none() is not None
+
+
 def validate_session_token(token: str) -> dict:
     """Validate a session token and return the auth context.
 
@@ -38,6 +53,14 @@ def validate_session_token(token: str) -> dict:
         assert result["user_id"], "Token must contain userId"
         assert result["username"], "Token must contain username"
         assert result["role"], "Token must contain role"
+
+        # Account status is the database's truth, not the token's. A token
+        # minted before a ban (valid up to 7 days) must stop working the
+        # moment the account is banned, since logout is stateless and there
+        # is no server-side session to revoke.
+        if _is_user_banned(result["user_id"]):
+            raise Exception("Invalid or expired session token")
+
         return result
     except jwt.ExpiredSignatureError:
         raise Exception("Invalid or expired session token")
